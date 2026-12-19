@@ -2,6 +2,7 @@ import pytest
 import numpy as np
 
 from qiskit import ClassicalRegister, QuantumCircuit, QuantumRegister, transpile
+from qiskit.circuit import Clbit, Qubit
 from qiskit_aer import AerSimulator
 from qiskit_ibm_runtime.fake_provider import FakeBrisbane
 
@@ -23,7 +24,7 @@ _LAYOUT = [0, 1, 2, 3, 4]
 def _meas_map(circ):
     """Return {physical_qubit: classical_bit} for every measure op in circ."""
     return {
-        op.qubits[0]._index: circ.find_bit(op.clbits[0]).index
+        circ.find_bit(op.qubits[0]).index: circ.find_bit(op.clbits[0]).index
         for op in circ.data
         if op.operation.name == "measure"
     }
@@ -544,6 +545,78 @@ def test_counts_match_aer_multi_register_formatting():
 
     # Assert
     assert result["mid_counts"] == aer_counts
+
+
+@pytest.mark.parametrize("circuit_class", [BinaryCircuit, EfficientCircuit])
+def test_multi_quantum_register_matches_aer(circuit_class):
+    """Multi-register QuantumCircuits should use flat qubit indices rather than register-local _index."""
+    shots = 20
+    q0 = QuantumRegister(1, "q0")
+    q1 = QuantumRegister(1, "q1")
+    c = ClassicalRegister(2, "c")
+    circ = QuantumCircuit(q0, q1, c)
+    circ.x(q1[0])
+    circ.measure([q0[0], q1[0]], [c[0], c[1]])
+
+    aer_counts = AerSimulator().run(circ, shots=shots).result().get_counts()
+    result = _run_sim(circ, 2, almost_noise_free_gates, circuit_class, shots=shots)
+
+    assert _meas_map(circ) == {0: 0, 1: 1}
+    assert result["mid_counts"] == aer_counts == {"10": shots}
+
+
+def test_multi_quantum_register_non_consecutive_two_qubit_gate():
+    """Non-consecutive 2-qubit gates across separate QuantumRegisters should resolve flat indices."""
+    shots = 20
+    q0 = QuantumRegister(2, "q0")
+    q1 = QuantumRegister(2, "q1")
+    c = ClassicalRegister(4, "c")
+    circ = QuantumCircuit(q0, q1, c)
+    circ.x(q0[0])
+    circ.cx(q0[0], q1[1])  # Flat qubits 0 and 3 (non-consecutive)
+    circ.measure([q0[0], q0[1], q1[0], q1[1]], [c[0], c[1], c[2], c[3]])
+
+    device_param = _device_param(4)
+    device_param["t_int"] = np.full((4, 4), 3e-7)
+    aer_counts = AerSimulator().run(circ, shots=shots).result().get_counts()
+    sim = MrAndersonSimulator(gates=almost_noise_free_gates, CircuitClass=BinaryCircuit)
+    result = sim.run(
+        t_qiskit_circ=circ,
+        psi0=np.eye(16, dtype=complex)[0],
+        shots=shots,
+        device_param=device_param,
+        nqubit=4,
+    )
+
+    assert result["mid_counts"] == aer_counts == {"1001": shots}
+
+
+@pytest.mark.parametrize("circuit_class", [BinaryCircuit, EfficientCircuit])
+def test_standalone_qubits_and_clbits_without_registers(circuit_class):
+    """Circuits built from registerless Qubit/Clbit instances (where _index is None) should simulate."""
+    shots = 20
+    q0, q1 = Qubit(), Qubit()
+    c0, c1 = Clbit(), Clbit()
+    circ = QuantumCircuit([q0, q1, c0, c1])
+    circ.x(q0)
+    circ.cx(q0, q1)
+    circ.measure(q0, c0)
+    circ.measure(q1, c1)
+
+    device_param = _device_param(2)
+    device_param["t_int"] = np.full((2, 2), 3e-7)
+    aer_counts = AerSimulator().run(circ, shots=shots).result().get_counts()
+    sim = MrAndersonSimulator(gates=almost_noise_free_gates, CircuitClass=circuit_class)
+    result = sim.run(
+        t_qiskit_circ=circ,
+        psi0=np.eye(4, dtype=complex)[0],
+        shots=shots,
+        device_param=device_param,
+        nqubit=2,
+    )
+
+    assert result["mid_counts"] == aer_counts == {"11": shots}
+
 
 def _group_mid_events_by_round(mid_events, nqubits, n_mid, n_rounds):
     """Group scalar mid-measure events back into array-measure rounds.

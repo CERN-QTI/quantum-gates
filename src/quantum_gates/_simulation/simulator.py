@@ -3,7 +3,7 @@
 import numpy as np
 import copy
 import inspect
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 from collections import Counter
 
 from qiskit import QuantumCircuit
@@ -136,7 +136,16 @@ class MrAndersonSimulator(object):
         # Read data and apply Noisy Quantum gates for many shots to get preliminary probabilities
         # Perform simulation (psi0 spans full width nqubit; active_layout routes gates)
         probs, all_results = self._perform_simulation(
-            shots, data, n_rz, nqubit, device_param, psi0, qubits_layout_t, data_measure, bit_flip_bool
+            shots,
+            data,
+            n_rz,
+            nqubit,
+            device_param,
+            psi0,
+            qubits_layout_t,
+            data_measure,
+            bit_flip_bool,
+            t_qiskit_circ=t_qiskit_circ,
         )
 
         # Normalize final probabilities
@@ -225,11 +234,11 @@ class MrAndersonSimulator(object):
 
             # Record qubits touched by this instruction (any arity)
             for qb in instr.qubits:
-                used.add(qb._index)
+                used.add(circ.find_bit(qb).index)
 
             # Record measurements with flat classical index across all cregs
             if name == "measure":
-                q = instr.qubits[0]._index
+                q = circ.find_bit(instr.qubits[0]).index
                 c_flat = circ.find_bit(instr.clbits[0]).index
                 measure_qc.append((q, c_flat))
 
@@ -286,7 +295,7 @@ class MrAndersonSimulator(object):
         for i, op in enumerate(raw_data):
             op_name = op.operation.name
             
-            q_idx = [q._index for q in op.qubits]
+            q_idx = [t_qiskit_circ.find_bit(q).index for q in op.qubits]
             if any(q not in used_set for q in q_idx): continue
             c_idx = [t_qiskit_circ.find_bit(c).index for c in op.clbits]
 
@@ -317,10 +326,7 @@ class MrAndersonSimulator(object):
 
                 else:
                     # Final measurement → store for later
-                    q = op.qubits[0]._index
-                    c = op.clbits[0]
-                    c_flat = t_qiskit_circ.find_bit(c).index
-                    data_measure.append((q, c_flat))
+                    data_measure.append((q_idx[0], c_idx[0]))
 
             # RESET
             elif op_name == "reset":
@@ -330,7 +336,7 @@ class MrAndersonSimulator(object):
                     current_chunk = []
 
                 # Expand multi-qubit reset into separate entries.
-                # Use the PHYSICAL/flat index from Qiskit (._index) for consistency.
+                # Use the PHYSICAL/flat index from Qiskit (find_bit().index) for consistency.
                 data.append((("reset_qubits", {"op": op, "q_idx": q_idx}), 1))
             
             elif op_name == "barrier":
@@ -397,7 +403,8 @@ class MrAndersonSimulator(object):
                             psi0: np.array,
                             qubit_layout: list,
                             data_measure: list,
-                            bit_flip_bool: bool) -> np.array:
+                            bit_flip_bool: bool,
+                            t_qiskit_circ: Optional[QuantumCircuit] = None) -> np.array:
         """ Performs the simulation shots many times and returns the resulting probability distribution.
         """
         # Setup results
@@ -419,6 +426,7 @@ class MrAndersonSimulator(object):
                 "bit_flip_bool": bit_flip_bool,
                 "num_qubit": nqubit,
                 "qubit_layout": copy.deepcopy(qubit_layout),
+                "t_qiskit_circ": t_qiskit_circ,
             } for i in range(shots)
         ]
         
@@ -513,11 +521,19 @@ class MrAndersonSimulator(object):
         return sums
 
 
+def _resolve_qubit_index(qubit, t_qiskit_circ: Optional[QuantumCircuit]) -> int:
+    """Resolve the flat circuit index of a Qiskit qubit via ``find_bit()``."""
+    if t_qiskit_circ is None:
+        raise ValueError("t_qiskit_circ must be provided to resolve qubit indices.")
+    return t_qiskit_circ.find_bit(qubit).index
+
+
 def _apply_gates_on_circuit(
         data: list,
         circ: Circuit or StandardCircuit or EfficientCircuit or BinaryCircuit, # type: ignore
         device_param: dict,
-        qubit_layout: list
+        qubit_layout: list,
+        t_qiskit_circ: Optional[QuantumCircuit] = None,
     ) -> None:
     """ Applies the operations specified in data on the circuit.
 
@@ -527,7 +543,8 @@ def _apply_gates_on_circuit(
         data (list): List of circuit instructions as preprocessed by the simulator.
         circ (Union[Circuit, StandardCircuit, EfficientCircuit]): Performs the computations.
         device_param (dict): Lookup for the noise information.
-        qubit_layout(list): Layout of the used qubit
+        qubit_layout (list): Layout of the used qubit.
+        t_qiskit_circ (QuantumCircuit | None): Source circuit used to resolve bit indices.
     """
 
     # Unpack dict
@@ -549,49 +566,51 @@ def _apply_gates_on_circuit(
         layout_set = set(qubit_layout)
         for op in data:
             for q in op.qubits:
-                if q._index not in layout_set:
+                q_r = _resolve_qubit_index(q, t_qiskit_circ)
+                if q_r not in layout_set:
                     raise ValueError(
-                        f"Physical qubit {q._index} from gate '{op.operation.name}' "
+                        f"Physical qubit {q_r} from gate '{op.operation.name}' "
                         f"is not in qubits_layout {qubit_layout}. Ensure the "
                         f"transpiled circuit only uses qubits within the layout."
                     )
 
         # Apply gates
-        for j in range(len(data)):
-            if data[j].operation.name == 'rz':
-                theta = float(data[j].operation.params[0])
-                q_r = data[j].qubits[0]._index # Real qubit
+        for op in data:
+            op_name = op.operation.name
+            if op_name == 'rz':
+                theta = float(op.operation.params[0])
+                q_r = _resolve_qubit_index(op.qubits[0], t_qiskit_circ) # Real qubit
                 q_v = qubit_layout.index(q_r) # Virtual qubit
                 circ.Rz(q_v, theta)
 
-            if data[j].operation.name == 'sx':
-                q_r = data[j].qubits[0]._index # Real qubit
+            if op_name == 'sx':
+                q_r = _resolve_qubit_index(op.qubits[0], t_qiskit_circ) # Real qubit
                 q_v = qubit_layout.index(q_r) # Virtual qubit
                 circ.SX(q_v, p[q_v], T1[q_v], T2[q_v])
 
-            if data[j].operation.name == 'x':
-                q_r = data[j].qubits[0]._index # Real qubit
+            if op_name == 'x':
+                q_r = _resolve_qubit_index(op.qubits[0], t_qiskit_circ) # Real qubit
                 q_v = qubit_layout.index(q_r) # Virtual qubit
                 circ.X(q_v, p[q_v], T1[q_v], T2[q_v])
 
-            if data[j].operation.name == 'ecr':
-                q_ctr_r = data[j].qubits[0]._index # Index control real qubit
-                q_trg_r = data[j].qubits[1]._index # Index target real qubit
+            if op_name == 'ecr':
+                q_ctr_r = _resolve_qubit_index(op.qubits[0], t_qiskit_circ) # Index control real qubit
+                q_trg_r = _resolve_qubit_index(op.qubits[1], t_qiskit_circ) # Index target real qubit
                 q_ctr_v = qubit_layout.index(q_ctr_r) # Index control virtual qubit
                 q_trg_v = qubit_layout.index(q_trg_r) # Index target virtual qubit
                 circ.ECR(q_ctr_v, q_trg_v, t_int[q_ctr_r][q_trg_r], p_int[q_ctr_r][q_trg_r], p[q_ctr_v], p[q_trg_v], T1[q_ctr_v], T2[q_ctr_v], T1[q_trg_v], T2[q_trg_v])
 
-            if data[j].operation.name == 'cx':
-                q_ctr_r = data[j].qubits[0]._index # Index control real qubit
-                q_trg_r = data[j].qubits[1]._index # Index target real qubit
+            if op_name == 'cx':
+                q_ctr_r = _resolve_qubit_index(op.qubits[0], t_qiskit_circ) # Index control real qubit
+                q_trg_r = _resolve_qubit_index(op.qubits[1], t_qiskit_circ) # Index target real qubit
                 q_ctr_v = qubit_layout.index(q_ctr_r) # Index control virtual qubit
                 q_trg_v = qubit_layout.index(q_trg_r) # Index target virtual qubit
                 circ.CNOT(q_ctr_v, q_trg_v, t_int[q_ctr_r][q_trg_r], p_int[q_ctr_r][q_trg_r], p[q_ctr_v], p[q_trg_v], T1[q_ctr_v], T2[q_ctr_v], T1[q_trg_v], T2[q_trg_v])
 
-            if data[j].operation.name == 'delay':
-                q_r = data[j].qubits[0]._index # Real qubit
+            if op_name == 'delay':
+                q_r = _resolve_qubit_index(op.qubits[0], t_qiskit_circ) # Real qubit
                 q_v = qubit_layout.index(q_r) # Virtual qubit
-                time = data[j].operation.duration * dt
+                time = op.operation.duration * dt
                 circ.relaxation(q_v, time, T1[q_v], T2[q_v])              
 
         return
@@ -599,16 +618,17 @@ def _apply_gates_on_circuit(
     # Application logic for EfficientCircuit and Co.
     else:
         # Apply gates
-        for j in range(len(data)):
+        for op in data:
+            op_name = op.operation.name
 
-            if data[j].operation.name == 'rz':
-                theta = float(data[j].operation.params[0])
-                q_r = data[j].qubits[0]._index
+            if op_name == 'rz':
+                theta = float(op.operation.params[0])
+                q_r = _resolve_qubit_index(op.qubits[0], t_qiskit_circ)
                 q_v = qubit_layout.index(q_r)
                 circ.Rz(q_v, theta)
 
-            if data[j].operation.name == 'sx':
-                q_r = data[j].qubits[0]._index
+            if op_name == 'sx':
+                q_r = _resolve_qubit_index(op.qubits[0], t_qiskit_circ)
                 q_v = qubit_layout.index(q_r)
                 for k in range(nqubit):
                     if k == q_v:
@@ -616,8 +636,8 @@ def _apply_gates_on_circuit(
                     else:
                         circ.I(k)
 
-            if data[j].operation.name == 'x':
-                q_r = data[j].qubits[0]._index
+            if op_name == 'x':
+                q_r = _resolve_qubit_index(op.qubits[0], t_qiskit_circ)
                 q_v = qubit_layout.index(q_r)
                 for k in range(nqubit):
                     if k == q_v:
@@ -625,9 +645,9 @@ def _apply_gates_on_circuit(
                     else:
                         circ.I(k)
 
-            if data[j].operation.name == 'ecr':
-                q_ctr_r = data[j].qubits[0]._index # index control real qubit
-                q_trg_r = data[j].qubits[1]._index # index target real qubit
+            if op_name == 'ecr':
+                q_ctr_r = _resolve_qubit_index(op.qubits[0], t_qiskit_circ) # index control real qubit
+                q_trg_r = _resolve_qubit_index(op.qubits[1], t_qiskit_circ) # index target real qubit
                 q_ctr_v = qubit_layout.index(q_ctr_r)
                 q_trg_v = qubit_layout.index(q_trg_r)
                 for k in range(nqubit):
@@ -638,9 +658,9 @@ def _apply_gates_on_circuit(
                     else:
                         circ.I(k)
 
-            if data[j].operation.name == 'cx':
-                q_ctr_r = data[j].qubits[0]._index # index control real qubit
-                q_trg_r = data[j].qubits[1]._index # index target real qubit
+            if op_name == 'cx':
+                q_ctr_r = _resolve_qubit_index(op.qubits[0], t_qiskit_circ) # index control real qubit
+                q_trg_r = _resolve_qubit_index(op.qubits[1], t_qiskit_circ) # index target real qubit
                 q_ctr_v = qubit_layout.index(q_ctr_r)
                 q_trg_v = qubit_layout.index(q_trg_r)
                 for k in range(nqubit):
@@ -651,10 +671,10 @@ def _apply_gates_on_circuit(
                     else:
                         circ.I(k)
 
-            if data[j].operation.name == 'delay':
-                q_r = data[j].qubits[0]._index
+            if op_name == 'delay':
+                q_r = _resolve_qubit_index(op.qubits[0], t_qiskit_circ)
                 q_v = qubit_layout.index(q_r)
-                time = data[j].operation.duration * dt
+                time = op.operation.duration * dt
                 for k in range(nqubit):
                     if k == q_v:
                         circ.relaxation(k, time, T1[q_v], T2[q_v])
@@ -677,6 +697,7 @@ def _single_shot(args: dict) -> np.array:
     psi0 = args["psi0"]
     qubit_layout = args["qubit_layout"]
     bit_flip_bool =  args["bit_flip_bool"]
+    t_qiskit_circ = args.get("t_qiskit_circ")
     psi = psi0
     mid_results = []  # Mid results
     barrier_statevectors = []  # Store saved statevectors if needed
@@ -685,7 +706,7 @@ def _single_shot(args: dict) -> np.array:
     
     for idx, (d, flag) in enumerate(data):
         if flag == 0:    # Normal gates chunk: apply gates and update statevector  
-            _apply_gates_on_circuit(d, circ, device_param, qubit_layout)
+            _apply_gates_on_circuit(d, circ, device_param, qubit_layout, t_qiskit_circ=t_qiskit_circ)
             psi = circ.statevector(psi)
             circ.reset(phase_reset=False)  # Reset internal state for next chunk
 
@@ -776,8 +797,8 @@ def _single_shot(args: dict) -> np.array:
                 device_param["dt"][0]
             )
 
-            q_ctr_r = d.qubits[0]._index
-            q_trg_r = d.qubits[1]._index
+            q_ctr_r = _resolve_qubit_index(d.qubits[0], t_qiskit_circ)
+            q_trg_r = _resolve_qubit_index(d.qubits[1], t_qiskit_circ)
             q_ctr_v = qubit_layout.index(q_ctr_r)
             q_trg_v = qubit_layout.index(q_trg_r)
             

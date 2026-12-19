@@ -138,7 +138,13 @@ def perform_test(
     )
     for chunk, flag in data:
         if flag == 0:
-            _apply_gates_on_circuit(chunk, circuit, device_param, qubit_layout=qubits_layout)
+            _apply_gates_on_circuit(
+                chunk,
+                circuit,
+                device_param,
+                qubit_layout=qubits_layout,
+                t_qiskit_circ=t_circ,
+            )
 
     # Todo: Check if we should make this member public.
     result = circuit._info_gates_list
