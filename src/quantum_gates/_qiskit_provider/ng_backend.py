@@ -171,23 +171,24 @@ class NoisyGatesBackend(Backend):
         used_q = []
         measure_qc = []
 
-        for x in circ.data:
-            if x[0].name != 'delay':
-                if len(x[1]) == 1:
-                    q = x[1][0]._index
-                    if q not in used_q:
-                        used_q.append(q)
-                elif len(x[1]) == 2:
-                    q1 = x[1][0]._index
-                    q2 = x[1][1]._index
-                    if q1 not in used_q:
-                        used_q.append(q1)
-                    if q2 not in used_q:
-                        used_q.append(q2)
-                if x[0].name == 'measure':
-                    measure_qc.append((x[1][0]._index, x[2][0]._index))
+        for instr in circ.data:
+            op_name = instr.operation.name
+            if op_name in ("delay", "barrier"):
+                continue
+
+            for qubit in instr.qubits:
+                q_idx = circ.find_bit(qubit).index
+                if q_idx not in used_q:
+                    used_q.append(q_idx)
+
+            if op_name == "measure":
+                for qubit, clbit in zip(instr.qubits, instr.clbits):
+                    measure_qc.append(
+                        (circ.find_bit(qubit).index, circ.find_bit(clbit).index)
+                    )
+
         n_qubit = len(used_q)
-        
+
         return used_q, measure_qc, n_qubit
 
     def run(self, circuits: QuantumCircuit, shots : int = 1024, **fields) -> NoisyGatesJob:
