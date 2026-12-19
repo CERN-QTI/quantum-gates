@@ -271,16 +271,23 @@ def transpile_qiskit_circuit(circ : QuantumCircuit, init_layout: list, seed: int
         return t_circ
 
 
-def pretty_print_data(data):
+def pretty_print_data(data, circ: QuantumCircuit | None = None):
         """Print human-readable view of preprocessed circuit data.
         
         Args:
             data: list of CircuitInstruction from a circuit.
+            circ (QuantumCircuit | None): Optional source circuit used to resolve
+                flat qubit and classical bit indices via ``circ.find_bit()``.
         """
+        def _format_bit(bit) -> str:
+            if circ is not None:
+                return str(circ.find_bit(bit).index)
+            return str(bit)
+
         for idx, (chunk, flag) in enumerate(data):
             if flag == 0:
                 ops_str = " , ".join(
-                    f"{op.operation.name}[{', '.join(str(q._index) for q in op.qubits)}]"
+                    f"{op.operation.name}[{', '.join(_format_bit(q) for q in op.qubits)}]"
                     for op in chunk
                 )
                 print(f"Chunk {idx}: {ops_str}")
@@ -302,8 +309,8 @@ def pretty_print_data(data):
                     # Normal fancy gate (Instruction)
                     print(
                         f"Fancy {idx}: {op.operation.name} "
-                        f"qubits={[q._index for q in op.qubits]} "
-                        f"clbits={[c._index for c in op.clbits]}"
+                        f"qubits={[_format_bit(q) for q in op.qubits]} "
+                        f"clbits={[_format_bit(c) for c in op.clbits]}"
                     )
 
 

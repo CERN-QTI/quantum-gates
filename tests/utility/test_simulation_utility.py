@@ -2,8 +2,12 @@ import os
 
 import numpy as np
 import pytest
+from qiskit import ClassicalRegister, QuantumCircuit, QuantumRegister
 
-from src.quantum_gates.utilities import compute_born_probabilities, post_process_split
+from src.quantum_gates.circuits import BinaryCircuit, EfficientCircuit
+from src.quantum_gates.gates import NoiseFreeGates
+from src.quantum_gates.simulators import MrAndersonSimulator, _apply_gates_on_circuit
+from src.quantum_gates.utilities import compute_born_probabilities, post_process_split, pretty_print_data
 from src.quantum_gates._utility.simulations_utility import (
     apply_phase_corrections,
     apply_phase_to_qubit,
@@ -487,3 +491,72 @@ def test_permute_back_large_statevector():
     psi_recovered = permute_back(psi_permuted, perm, n)
 
     np.testing.assert_array_almost_equal(psi_recovered, psi)
+
+
+def test_pretty_print_data_with_and_without_circuit(capsys):
+    """pretty_print_data should format flat indices when circ is passed and avoid _index without it."""
+    q0 = QuantumRegister(1, "q0")
+    q1 = QuantumRegister(1, "q1")
+    c0 = ClassicalRegister(1, "c0")
+    c1 = ClassicalRegister(1, "c1")
+    qc = QuantumCircuit(q0, q1, c0, c1)
+    qc.x(q1[0])
+    qc.measure(q0[0], c1[0])
+    qc.barrier(label="save_sv_0")
+    qc.rz(0.1, q1[0])
+
+    sim = MrAndersonSimulator(gates=NoiseFreeGates())
+    _, data, _ = sim._preprocess_circuit(qc, n_qubit_used=2, used_logicals=[0, 1])
+
+    pretty_print_data(data, circ=qc)
+    out_with_circ = capsys.readouterr().out
+    assert "Chunk 0: x[1]" in out_with_circ
+    assert "Fancy 1: mid_measurement qubits=[0] clbits=[1]" in out_with_circ
+    assert "Fancy 2: barrier qubits=['0', '1'] clbits=[]" in out_with_circ
+    assert "Chunk 3: rz[1]" in out_with_circ
+
+    pretty_print_data(data)
+    out_without_circ = capsys.readouterr().out
+    assert 'Chunk 0: x[<Qubit register=(1, "q1"), index=0>]' in out_without_circ
+    assert "Fancy 1: mid_measurement qubits=[0] clbits=[1]" in out_without_circ
+    assert (
+        "Fancy 2: barrier qubits=['<Qubit register=(1, \"q0\"), index=0>', "
+        "'<Qubit register=(1, \"q1\"), index=0>'] clbits=[]" in out_without_circ
+    )
+    assert 'Chunk 3: rz[<Qubit register=(1, "q1"), index=0>]' in out_without_circ
+
+    # Exercise the else: branch with a raw CircuitInstruction containing a clbit too.
+    measure_instr = qc.data[1]
+    pretty_print_data([(measure_instr, 1)], circ=qc)
+    assert "Fancy 0: measure qubits=['0'] clbits=['1']" in capsys.readouterr().out
+
+    pretty_print_data([(measure_instr, 1)])
+    assert (
+        "Fancy 0: measure qubits=['<Qubit register=(1, \"q0\"), index=0>'] "
+        "clbits=['<Clbit register=(1, \"c1\"), index=0>']" in capsys.readouterr().out
+    )
+
+
+@pytest.mark.parametrize("circuit_cls", [BinaryCircuit, EfficientCircuit])
+def test_apply_gates_on_circuit_requires_t_qiskit_circ(circuit_cls):
+    """_apply_gates_on_circuit requires t_qiskit_circ for non-empty chunks."""
+    qc = QuantumCircuit(1)
+    qc.x(0)
+    data = list(qc.data)
+    device_param = {
+        "T1": [1e-4],
+        "T2": [1e-4],
+        "p": [0.0],
+        "rout": [0.0],
+        "p_int": [[0.0]],
+        "t_int": [[0.0]],
+        "tm": [0.0],
+        "dt": [1e-9],
+    }
+    circ = circuit_cls(nqubit=1, depth=1, gates=NoiseFreeGates())
+
+    with pytest.raises(ValueError, match="t_qiskit_circ must be provided"):
+        _apply_gates_on_circuit(data, circ, device_param, qubit_layout=[0], t_qiskit_circ=None)
+
+    _apply_gates_on_circuit([], circ, device_param, qubit_layout=[0], t_qiskit_circ=None)
+    _apply_gates_on_circuit(data, circ, device_param, qubit_layout=[0], t_qiskit_circ=qc)
