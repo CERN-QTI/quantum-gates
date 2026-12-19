@@ -4,7 +4,27 @@ import numpy as np
 from .integrator import Integrator
 
 
+DEFAULT_TG = 35e-9
+
+
+def _validate_tg(tg: float) -> float:
+    if isinstance(tg, bool) or not np.isfinite(tg) or tg <= 0:
+        raise ValueError(f"Expected finite tg > 0, got {tg}.")
+    return float(tg)
+
+
 class BitflipFactory(object):
+    """Factory for constructing noisy bitflip gates.
+
+    Args:
+        tg (float): Single-qubit gate time in seconds. Defaults to DEFAULT_TG (35e-9 s / 35 ns).
+
+    Attributes:
+        tg (float): Single-qubit gate time in seconds.
+    """
+
+    def __init__(self, tg: float = DEFAULT_TG):
+        self.tg = _validate_tg(tg)
 
     def construct(self, tm, rout) -> np.array:
         """Generates the noisy gate for bitflips.
@@ -18,7 +38,7 @@ class BitflipFactory(object):
         Returns:
             Array representing the bitflip noise gate.
         """
-        tg = 35 * 10**(-9)
+        tg = self.tg
         Dtm = tm / tg
         e = np.sqrt(rout/Dtm)
         W = np.random.normal(0, np.sqrt(Dtm))
@@ -30,6 +50,17 @@ class BitflipFactory(object):
 
 
 class DepolarizingFactory(object):
+    """Factory for constructing noisy depolarizing gates.
+
+    Args:
+        tg (float): Single-qubit gate time in seconds. Defaults to DEFAULT_TG (35e-9 s / 35 ns).
+
+    Attributes:
+        tg (float): Single-qubit gate time in seconds.
+    """
+
+    def __init__(self, tg: float = DEFAULT_TG):
+        self.tg = _validate_tg(tg)
 
     def construct(self, Dt, p) -> np.array:
         """Generates the noisy gate for depolarization.
@@ -44,7 +75,7 @@ class DepolarizingFactory(object):
         Returns:
             Array representing the depolarizing noise gate.
         """
-        tg = 35 * 10**(-9)
+        tg = self.tg
         Dt = Dt / tg
         ed = np.sqrt(p/4)
         W1 = np.random.normal(0, np.sqrt(Dt))
@@ -61,6 +92,17 @@ class DepolarizingFactory(object):
 
 
 class RelaxationFactory(object):
+    """Factory for constructing noisy relaxation gates.
+
+    Args:
+        tg (float): Single-qubit gate time in seconds. Defaults to DEFAULT_TG (35e-9 s / 35 ns).
+
+    Attributes:
+        tg (float): Single-qubit gate time in seconds.
+    """
+
+    def __init__(self, tg: float = DEFAULT_TG):
+        self.tg = _validate_tg(tg)
 
     def construct(self, Dt, T1, T2) -> np.array:
         """Generates the noisy gate for combined amplitude and phase damping.
@@ -77,7 +119,7 @@ class RelaxationFactory(object):
               Array representing the amplitude and phase damping noise gate.
         """
         # Constants
-        tg = 35 * 10**(-9)
+        tg = self.tg
         Dt = Dt / tg
 
         # Helper function
@@ -119,6 +161,7 @@ class SingleQubitGateFactory(object):
 
     Args:
         integrator (Integrator): Used to perform the Ito integrals, hides the pulse waveform information.
+        tg (float): Single-qubit gate time in seconds. Defaults to DEFAULT_TG (35e-9 s / 35 ns).
 
     Note:
         The pulse shape / parametrization is hidden in the integrator, such that we can use caching of integration
@@ -126,10 +169,12 @@ class SingleQubitGateFactory(object):
 
     Attributes:
         integrator (Integrator): Used to perform the Ito integrals, hides the pulse waveform information.
+        tg (float): Single-qubit gate time in seconds.
     """
 
-    def __init__(self, integrator: Integrator):
+    def __init__(self, integrator: Integrator, tg: float = DEFAULT_TG):
         self.integrator = integrator
+        self.tg = _validate_tg(tg)
 
     def construct(self, theta, phi, p, T1, T2) -> np.array:
         """Samples a general single qubit gate on devices from IBM with noise.
@@ -147,7 +192,7 @@ class SingleQubitGateFactory(object):
 
         """ 0) CONSTANTS """
 
-        tg = 35 * 10**(-9)
+        tg = self.tg
         ed = np.sqrt(p/4)
 
         # Amplitude damping time is zero
@@ -338,18 +383,21 @@ class XFactory(object):
 
     Args:
         integrator (Integrator): Used to perform the Ito integrals, hides the pulse waveform information.
+        tg (float): Single-qubit gate time in seconds. Defaults to DEFAULT_TG (35e-9 s / 35 ns).
 
     Note:
         The dependence on the pulse is hidden in the integrator.
 
     Attributes:
         integrator (Integrator): Used to perform the Ito integrals, hides the pulse waveform information.
+        tg (float): Single-qubit gate time in seconds.
         constructor (SingleQubitGateFactory): Instance of the gate factory for general single qubit gates.
     """
 
-    def __init__(self, integrator: Integrator):
+    def __init__(self, integrator: Integrator, tg: float = DEFAULT_TG):
         self.integrator = integrator
-        self.constructor = SingleQubitGateFactory(self.integrator)
+        self.tg = _validate_tg(tg)
+        self.constructor = SingleQubitGateFactory(self.integrator, tg=self.tg)
 
     def construct(self, phi, p, T1, T2) -> np.array:
         """Generates a noisy X gate.
@@ -374,18 +422,21 @@ class SXFactory(object):
 
     Args:
         integrator (Integrator): Used to perform the Ito integrals, hides the pulse waveform information.
+        tg (float): Single-qubit gate time in seconds. Defaults to DEFAULT_TG (35e-9 s / 35 ns).
 
     Note:
         The dependence on the pulse is hidden in the integrator.
 
     Attributes:
         integrator (Integrator): Used to perform the Ito integrals, hides the pulse waveform information.
+        tg (float): Single-qubit gate time in seconds.
         constructor (SingleQubitGateFactory): Instance of the gate factory for general single qubit gates.
     """
 
-    def __init__(self, integrator: Integrator):
+    def __init__(self, integrator: Integrator, tg: float = DEFAULT_TG):
         self.integrator = integrator
-        self.constructor = SingleQubitGateFactory(self.integrator)
+        self.tg = _validate_tg(tg)
+        self.constructor = SingleQubitGateFactory(self.integrator, tg=self.tg)
 
     def construct(self, phi, p, T1, T2) -> np.array:
         """Generates a noisy SX gate.
@@ -409,10 +460,19 @@ class CRFactory(object):
     """Factory for constructing the noisy quantum gate for cross resonance (CR) two-qubit gate of IBM's devices.
 
     This is the 2 order approximated solution, non-unitary matrix.
+
+    Args:
+        integrator (Integrator): Used to perform the Ito integrals, hides the pulse waveform information.
+        tg (float): Single-qubit gate time in seconds. Defaults to DEFAULT_TG (35e-9 s / 35 ns).
+
+    Attributes:
+        integrator (Integrator): Used to perform the Ito integrals, hides the pulse waveform information.
+        tg (float): Single-qubit gate time in seconds.
     """
 
-    def __init__(self, integrator):
+    def __init__(self, integrator, tg: float = DEFAULT_TG):
         self.integrator = integrator
+        self.tg = _validate_tg(tg)
 
     def construct(self, theta, phi, t_cr, p_cr, T1_ctr, T2_ctr, T1_trg, T2_trg) -> np.array:
         """Generates a CR gate.
@@ -437,7 +497,7 @@ class CRFactory(object):
 
         """ 0) CONSTANTS """
 
-        tg = 35 * 10**(-9)
+        tg = self.tg
         omega = theta
         a = t_cr / tg
         assert t_cr > 0, f"Expected t_cr to be > 0 but found {t_cr}"
@@ -697,9 +757,11 @@ class CNOTFactory(object):
 
     Args:
         integrator (Integrator): Used to perform the Ito integrals, hides the pulse waveform information.
+        tg (float): Single-qubit gate time in seconds. Defaults to DEFAULT_TG (35e-9 s / 35 ns).
 
     Attributes:
         integrator (Integrator): Used to perform the Ito integrals, hides the pulse waveform information.
+        tg (float): Single-qubit gate time in seconds.
         cr_c (CRFactory): Instance of the factory for creating CR gates.
         single_qubit_gate_c (SingelQubitGateFactory): Instance of the factory for creating general single qubit gates.
         x_c (XFactory): Instance of the factory for creating X gates.
@@ -707,15 +769,16 @@ class CNOTFactory(object):
         relaxation_c (RelaxationFactory): Instance of the factory for creating gates for relaxation.
     """
 
-    def __init__(self, integrator):
+    def __init__(self, integrator, tg: float = DEFAULT_TG):
         self.integrator = integrator
+        self.tg = _validate_tg(tg)
 
         # Factories
-        self.cr_c = CRFactory(self.integrator)
-        self.single_qubit_gate_c = SingleQubitGateFactory(self.integrator)
-        self.x_c = XFactory(self.integrator)
-        self.sx_c = SXFactory(self.integrator)
-        self.relaxation_c = RelaxationFactory()
+        self.cr_c = CRFactory(self.integrator, tg=self.tg)
+        self.single_qubit_gate_c = SingleQubitGateFactory(self.integrator, tg=self.tg)
+        self.x_c = XFactory(self.integrator, tg=self.tg)
+        self.sx_c = SXFactory(self.integrator, tg=self.tg)
+        self.relaxation_c = RelaxationFactory(tg=self.tg)
 
     def construct(self, phi_ctr, phi_trg, t_cnot, p_cnot, p_single_ctr, p_single_trg,
                   T1_ctr, T2_ctr, T1_trg, T2_trg) -> np.array:
@@ -741,7 +804,7 @@ class CNOTFactory(object):
               Array representing a CNOT two-qubit noisy quantum gate.
         """
         # Constants
-        tg = 35*10**(-9)
+        tg = self.tg
         t_cr = t_cnot/2-tg
         p_cr = (4/3) * (1 - np.sqrt(np.sqrt((1 - (3/4) * p_cnot)**2 / ((1-(3/4)*p_single_ctr)**2 * (1-(3/4)*p_single_trg)))))
 
@@ -762,9 +825,11 @@ class CNOTInvFactory(object):
 
     Args:
         integrator (Integrator): Used to perform the Ito integrals, hides the pulse waveform information.
+        tg (float): Single-qubit gate time in seconds. Defaults to DEFAULT_TG (35e-9 s / 35 ns).
 
     Attributes:
         integrator (Integrator): Used to perform the Ito integrals, hides the pulse waveform information.
+        tg (float): Single-qubit gate time in seconds.
         cr_c (CRFactory): Instance of the factory for creating CR gates.
         single_qubit_gate_c (SingelQubitGateFactory): Instance of the factory for creating general single qubit gates.
         x_c (XFactory): Instance of the factory for creating X gates.
@@ -772,15 +837,16 @@ class CNOTInvFactory(object):
         relaxation_c (RelaxationFactory): Instance of the factory for creating gates for relaxation.
     """
 
-    def __init__(self, integrator):
+    def __init__(self, integrator, tg: float = DEFAULT_TG):
         self.integrator = integrator
+        self.tg = _validate_tg(tg)
 
         # Factories
-        self.cr_c = CRFactory(self.integrator)
-        self.single_qubit_gate_c = SingleQubitGateFactory(self.integrator)
-        self.x_c = XFactory(self.integrator)
-        self.sx_c = SXFactory(self.integrator)
-        self.relaxation_c = RelaxationFactory()
+        self.cr_c = CRFactory(self.integrator, tg=self.tg)
+        self.single_qubit_gate_c = SingleQubitGateFactory(self.integrator, tg=self.tg)
+        self.x_c = XFactory(self.integrator, tg=self.tg)
+        self.sx_c = SXFactory(self.integrator, tg=self.tg)
+        self.relaxation_c = RelaxationFactory(tg=self.tg)
 
     def construct(self, phi_ctr, phi_trg, t_cnot, p_cnot, p_single_ctr, p_single_trg, T1_ctr, T2_ctr, T1_trg, T2_trg) -> np.array:
         """Generates a reverse CNOT gate of IBM devices.
@@ -805,7 +871,7 @@ class CNOTInvFactory(object):
                Array representing the reverse CNOT two-qubit noisy quantum gate.
         """
         # Constants
-        tg = 35*10**(-9)
+        tg = self.tg
         t_cr = (t_cnot-3*tg)/2
         p_cr = (4/3) * (1 - np.sqrt(np.sqrt((1 - (3/4) * p_cnot)**2 / ((1-(3/4)*p_single_ctr)**2 * (1-(3/4)*p_single_trg)**3))))
 
@@ -828,22 +894,25 @@ class ECRFactory(object):
 
     Args:
         integrator (Integrator): Used to perform the Ito integrals, hides the pulse waveform information.
+        tg (float): Single-qubit gate time in seconds. Defaults to DEFAULT_TG (35e-9 s / 35 ns).
 
     Attributes:
         integrator (Integrator): Used to perform the Ito integrals, hides the pulse waveform information.
+        tg (float): Single-qubit gate time in seconds.
         cr_c (CRFactory): Instance of the factory for creating CR gates.
         x_c (XFactory): Instance of the factory for creating X gates.
         relaxation_c (RelaxationFactory): Instance of the factory for creating gates for relaxation.
     """
 
 
-    def __init__(self, integrator):
+    def __init__(self, integrator, tg: float = DEFAULT_TG):
         self.integrator = integrator
+        self.tg = _validate_tg(tg)
 
         # Factories
-        self.cr_c = CRFactory(self.integrator)
-        self.x_c = XFactory(self.integrator)
-        self.relaxation_c = RelaxationFactory()
+        self.cr_c = CRFactory(self.integrator, tg=self.tg)
+        self.x_c = XFactory(self.integrator, tg=self.tg)
+        self.relaxation_c = RelaxationFactory(tg=self.tg)
 
     
     def construct(self, phi_ctr, phi_trg, t_ecr, p_ecr, p_single_ctr, p_single_trg,
@@ -870,7 +939,7 @@ class ECRFactory(object):
               Array representing a ECR two-qubit noisy quantum gate.
         """
         # Constants
-        tg = 35*10**(-9)
+        tg = self.tg
         t_cr = t_ecr/2-tg
         p_cr = (4/3) * (1 - np.sqrt(np.sqrt((1 - (3/4) * p_ecr)**2 / ((1-(3/4)*p_single_ctr)**2 * (1-(3/4)*p_single_trg)))))
 
@@ -889,9 +958,11 @@ class ECRInvFactory(object):
 
     Args:
         integrator (Integrator): Used to perform the Ito integrals, hides the pulse waveform information.
+        tg (float): Single-qubit gate time in seconds. Defaults to DEFAULT_TG (35e-9 s / 35 ns).
 
     Attributes:
         integrator (Integrator): Used to perform the Ito integrals, hides the pulse waveform information.
+        tg (float): Single-qubit gate time in seconds.
         cr_c (CRFactory): Instance of the factory for creating CR gates.
         single_qubit_gate_c (SingelQubitGateFactory): Instance of the factory for creating general single qubit gates.
         x_c (XFactory): Instance of the factory for creating X gates.
@@ -900,15 +971,16 @@ class ECRInvFactory(object):
 
     """
 
-    def __init__(self, integrator):
+    def __init__(self, integrator, tg: float = DEFAULT_TG):
         self.integrator = integrator
+        self.tg = _validate_tg(tg)
 
         # Factories
-        self.cr_c = CRFactory(self.integrator)
-        self.x_c = XFactory(self.integrator)
-        self.sx_c = SXFactory(self.integrator)
-        self.single_qubit_gate_c = SingleQubitGateFactory(self.integrator)
-        self.relaxation_c = RelaxationFactory()
+        self.cr_c = CRFactory(self.integrator, tg=self.tg)
+        self.x_c = XFactory(self.integrator, tg=self.tg)
+        self.sx_c = SXFactory(self.integrator, tg=self.tg)
+        self.single_qubit_gate_c = SingleQubitGateFactory(self.integrator, tg=self.tg)
+        self.relaxation_c = RelaxationFactory(tg=self.tg)
 
     def construct(self, phi_ctr, phi_trg, t_ecr, p_ecr, p_single_ctr, p_single_trg,
                   T1_ctr, T2_ctr, T1_trg, T2_trg) -> np.array:
@@ -934,7 +1006,7 @@ class ECRInvFactory(object):
               Array representing a reverse ECR two-qubit noisy quantum gate.
         """
         # Constants
-        tg = 35*10**(-9)
+        tg = self.tg
         t_cr = t_ecr/2-tg
         p_cr = (4/3) * (1 - np.sqrt(np.sqrt((1 - (3/4) * p_ecr)**2 / ((1-(3/4)*p_single_ctr)**2 * (1-(3/4)*p_single_trg)))))
 
